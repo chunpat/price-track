@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card mb-4">
+            <div class="card-header bg-white">
+                <h3 class="mb-0">{{ listing.title }}</h3>
+            </div>
+            <div class="card-body">
+                <div class="row mb-4">
+                    <div class="col-md-4 text-center border-end">
+                        <div class="text-muted mb-1">当前价格</div>
+                        <div class="display-6 text-danger fw-bold">{{ listing.latest_price_cny // 10000 }}.{{ (listing.latest_price_cny % 10000) // 1000 }}万</div>
+                    </div>
+                    <div class="col-md-4 text-center border-end">
+                        <div class="text-muted mb-1">历史最低</div>
+                        <div class="display-6 text-success">{{ (listing.price_low_cny or listing.latest_price_cny) // 10000 }}.{{ ((listing.price_low_cny or listing.latest_price_cny) % 10000) // 1000 }}万</div>
+                    </div>
+                    <div class="col-md-4 text-center">
+                        <div class="text-muted mb-1">初始价格</div>
+                        <div class="display-6">{{ (listing.price_start_cny or listing.latest_price_cny) // 10000 }}.{{ ((listing.price_start_cny or listing.latest_price_cny) % 10000) // 1000 }}万</div>
+                    </div>
+                </div>
+
+                <h5 class="card-title">价格走势</h5>
+                <canvas id="priceChart" width="400" height="200"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card mb-4">
+            <div class="card-body">
+                <h5 class="card-title">基本信息</h5>
+                <ul class="list-group list-group-flush">
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span>上牌年份</span>
+                        <span class="fw-bold">{{ listing.registration_year or '未知' }}</span>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span>行驶里程</span>
+                        <span class="fw-bold">{{ listing.latest_mileage_km // 10000 }}万公里</span>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span>城市</span>
+                        <span>{{ listing.location_text }}</span>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span>平台</span>
+                        <span class="badge bg-secondary">瓜子二手车</span>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span>首次抓取</span>
+                        <span class="small text-muted">{{ listing.first_seen_at.strftime('%Y-%m-%d') }}</span>
+                    </li>
+                </ul>
+                <div class="d-grid gap-2 mt-3">
+                    <a href="{{ listing.url }}" target="_blank" class="btn btn-primary">
+                        <i class="bi bi-box-arrow-up-right"></i>前往购买页面
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const ctx = document.getElementById('priceChart').getContext('2d');
+    const historyData = {{ history_json|safe }};
+    
+    // Process data for Chart.js
+    const labels = historyData.map(item => item.date);
+    const prices = historyData.map(item => item.price / 10000); // Convert to Wan
+
+    const chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: '价格 (万元)',
+                data: prices,
+                borderColor: 'rgb(220, 53, 69)',
+                backgroundColor: 'rgba(220, 53, 69, 0.1)',
+                tension: 0.3,
+                fill: true
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return context.parsed.y.toFixed(2) + ' 万';
+                        }
+                    }
+                }
+            },
+            scales: {
+                y: {
+                    beginAtZero: false,
+                    ticks: {
+                        callback: function(value) { return value + '万'; }
+                    }
+                }
+            }
+        }
+    });
+</script>
+{% endblock %}
