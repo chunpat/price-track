@@ -3,7 +3,7 @@ from src.pricetrack.adapters import dongchedi
 import json
 
 def test_dongchedi():
-    keyword = "小米su7"
+    keyword = "宝马3系"
     url = dongchedi.get_search_url(keyword)
     print(f"Testing URL: {url}")
     

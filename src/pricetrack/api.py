@@ -41,7 +41,7 @@ def index(
     session: Session = Depends(session_dep),
 ):
     # 聚合查询：按标题分组，统计最低价、平均价、总数
-    # 为了方便，这里我们用 Python 逻辑进行聚合，或者使用高级 SQL
+    # 包含 Platform 关联以获取平台信息
     stmt = select(Listing)
     if q:
         for word in q.split():
@@ -49,6 +49,9 @@ def index(
     
     all_listings = session.exec(stmt).all()
     
+    # 获取平台映射
+    platforms_map = {p.id: p.code for p in session.exec(select(Platform)).all()}
+
     # Python 聚合处理
     model_groups = {}
     for l in all_listings:
@@ -61,7 +64,8 @@ def index(
                 "max_price": 0,
                 "total_price": 0,
                 "min_price_mileage": 0,
-                "sample_id": l.id # 用于显示详情的参考
+                "platforms": set(),
+                "sample_id": l.id
             }
         
         g = model_groups[title]
@@ -73,6 +77,11 @@ def index(
             g["min_price_mileage"] = l.latest_mileage_km or 0
         if price > g["max_price"]:
             g["max_price"] = price
+        
+        # 记录平台
+        p_code = platforms_map.get(l.platform_id)
+        if p_code:
+            g["platforms"].add(p_code)
 
     # 过滤掉无效数据并排序
     sorted_groups = []
@@ -93,11 +102,31 @@ def index(
 def list_model_variants(
     request: Request,
     title: str,
+    platform: Optional[str] = None,
     session: Session = Depends(session_dep),
 ):
     stmt = select(Listing).where(Listing.title == title).order_by(Listing.latest_price_cny.asc())
+    
+    # 关联查询 Platform
+    if platform:
+        stmt = stmt.join(Platform).where(Platform.code == platform)
+    
     listings = session.exec(stmt).all()
     
+    # 获取该车型涉及的所有平台，供前端筛选
+    platform_stmt = select(Platform).join(Listing).where(Listing.title == title).distinct()
+    available_platforms = session.exec(platform_stmt).all()
+    
+    return templates.TemplateResponse(
+        "model_variants.html",
+        {
+            "request": request, 
+            "title": title, 
+            "listings": listings,
+            "available_platforms": available_platforms,
+            "current_platform": platform
+        }
+    )
     return templates.TemplateResponse(
         "model_variants.html",
         {"request": request, "title": title, "listings": listings}
@@ -178,6 +207,31 @@ def check_monitor(payload: dict = Body(...)):
         return {"found": 0, "error": str(e)}
 
 
+@app.get("/monitor/search")
+def search_monitor_url(
+    q: str, 
+    platform: str = "guazi",
+    session: Session = Depends(session_dep)
+):
+    try:
+        adapter = get_adapter(platform)
+        if hasattr(adapter, "resolve_search_url"):
+            # If the adapter supports smart resolution
+            results = adapter.resolve_search_url(q)
+            return {"results": results}
+        else:
+            # Fallback to simple keyword search
+            if platform == "guazi":
+                url = f"https://www.guazi.com/bj/buy?key={q}"
+            elif platform == "dongchedi":
+                url = f"https://www.dongchedi.com/usedcar/all?keyword={q}"
+            else:
+                url = f"/search?q={q}"
+            return {"results": [{"title": f"搜索: {q}", "url": url}]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/monitor/add")
 def add_monitor(payload: dict = Body(...), session: Session = Depends(session_dep)):
     name = payload.get("name")
@@ -196,6 +250,58 @@ def add_monitor(payload: dict = Body(...), session: Session = Depends(session_de
     session.add(target)
     session.commit()
     return {"status": "ok"}
+
+
+@app.post("/monitor/{target_id}/run")
+def run_monitor_now(target_id: int, session: Session = Depends(session_dep)):
+    from .adapters import get_adapter
+    from .ingest import upsert_listing, insert_snapshot_and_event
+    from datetime import datetime, timezone
+    
+    target = session.get(MonitoredTarget, target_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Target not found")
+    
+    try:
+        adapter = get_adapter(target.platform)
+        # Get platform ID
+        platform_stmt = select(Platform).where(Platform.code == target.platform)
+        platform_obj = session.exec(platform_stmt).first()
+        if not platform_obj:
+             raise HTTPException(status_code=400, detail="Platform not registered")
+             
+        count = 0
+        # Crawl 1 page for manual trigger
+        for item in adapter.crawl(target.url, max_pages=1):
+            listing = upsert_listing(
+                session=session,
+                platform_id=platform_obj.id,
+                external_id=item["external_id"],
+                url=item["url"],
+                title=item.get("title"),
+                seller_type=item.get("seller_type"),
+                seller_name=item.get("seller_name"),
+                seller_id=item.get("seller_id"),
+                location_text=item.get("location_text"),
+                published_at=item.get("published_at"),
+                raw_json=item.get("raw_json"),
+            )
+            insert_snapshot_and_event(
+                session=session,
+                listing=listing,
+                price_cny=item.get("price_cny"),
+                mileage_km=item.get("mileage_km"),
+                attributes_json=item.get("attributes_json"),
+            )
+            count += 1
+        
+        target.last_run_at = datetime.now(timezone.utc)
+        session.add(target)
+        session.commit()
+        return {"status": "ok", "items_found": count}
+    except Exception as e:
+        session.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.delete("/monitor/{target_id}")

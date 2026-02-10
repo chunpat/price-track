@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from datetime import datetime, timezone
 from typing import Optional, List
 
@@ -14,15 +12,15 @@ class Platform(SQLModel, table=True):
     name: str
     base_url: Optional[str] = None
     
-    listings: List["Listing"] = Relationship(sa_relationship=relationship("Listing", back_populates="platform"))
+    listings: List["Listing"] = Relationship(back_populates="platform")
 
 
 class Listing(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
-    platform_id: int = Field(foreign_key="platform.id", index=True)
+    platform_id: Optional[int] = Field(default=None, foreign_key="platform.id", index=True)
     external_id: str = Field(index=True)
     
-    platform: "Platform" = Relationship(sa_relationship=relationship("Platform", back_populates="listings"))
+    platform: Optional["Platform"] = Relationship(back_populates="listings")
     
     url: str
     title: Optional[str] = None

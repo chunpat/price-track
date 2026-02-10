@@ -12,49 +12,52 @@
                     <div class="mb-3">
                         <label class="form-label">监控平台</label>
                         <select id="platformSelect" class="form-select" required>
-                            <option value="">-- 请选择平台 --</option>
-                            {% for p in platforms %}
-                            <option value="{{ p.code }}" data-base="{{ p.base_url }}">{{ p.name }}</option>
-                            {% endfor %}
+                            <option value="dongchedi">懂车帝</option>
+                            <option value="guazi">瓜子二手车</option>
                         </select>
                     </div>
+                    
+                    <div class="mb-3">
+                        <label class="form-label">搜索车型 (免填路径)</label>
+                        <div class="input-group">
+                            <input type="text" id="searchKeyword" class="form-control" placeholder="输入款式，如：小米SU7">
+                            <button class="btn btn-outline-primary" type="button" id="searchBtn">
+                                <span id="searchSpinner" class="spinner-border spinner-border-sm d-none"></span>
+                                搜索
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="searchResults" class="mb-3 d-none">
+                        <label class="form-label small text-muted">检索到以下路径 (请选择):</label>
+                        <div class="list-group" id="searchResultList">
+                        </div>
+                    </div>
+
                     <div class="mb-3">
                         <label class="form-label">监控名称</label>
-                        <input type="text" id="targetName" class="form-control" placeholder="例如: Model 3 2024" required>
+                        <input type="text" id="targetName" class="form-control" placeholder="例如: 小米SU7 北京" required>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label">车型路径/URL</label>
-                        <div class="input-group">
-                            <select id="predefinedUrl" class="form-select">
-                                <option value="">-- 请选择预设型号 --</option>
-                                <option value="custom">手动输入...</option>
-                            </select>
-                        </div>
-                        <div id="customUrlWrapper" class="mt-2 d-none">
-                            <textarea id="targetUrl" class="form-control" rows="2" placeholder="输入路径 (如 /bj/tesila/model-y/) 或完整 URL"></textarea>
-                        </div>
-                        <div class="form-text small" id="finalUrlPreview"></div>
+
+                    <div class="mb-3 d-none" id="urlInputWrapper">
+                        <label class="form-label">目标路径/URL</label>
+                        <input type="text" id="targetUrl" class="form-control" placeholder="自动填充或手动输入">
                     </div>
+
                     <div class="mb-3">
                         <label class="form-label">监控间隔</label>
                         <select id="targetInterval" class="form-select">
-                            <option value="15">15 分钟</option>
-                            <option value="30">30 分钟</option>
                             <option value="60" selected>1 小时 (推荐)</option>
-                            <option value="4">4 小时</option>
-                            <option value="12">12 小时</option>
-                            <option value="1">24 小时</option>
+                            <option value="240">4 小时</option>
+                            <option value="720">12 小时</option>
+                            <option value="1440">24 小时</option>
                         </select>
                     </div>
+
                     <div class="d-grid gap-2">
-                        <button type="button" id="checkBtn" class="btn btn-outline-info">
-                            <span id="checkSpinner" class="spinner-border spinner-border-sm d-none"></span> 
-                            第一步：检测货源
-                        </button>
-                        <button type="submit" id="saveBtn" class="btn btn-primary d-none">第二步：确认添加监控</button>
+                        <button type="submit" id="saveBtn" class="btn btn-primary">确认添加监控</button>
                     </div>
                 </form>
-                <div id="checkResult" class="mt-3 d-none"></div>
             </div>
         </div>
     </div>
@@ -100,6 +103,9 @@
                                 </td>
                                 <td class="small">{{ t.last_run_at.strftime('%m-%d %H:%M') if t.last_run_at else '从未' }}</td>
                                 <td>
+                                    <button class="btn btn-sm btn-outline-primary" onclick="runTarget({{ t.id }}, this)" title="立即抓取结果">
+                                        <i class="bi bi-play-fill"></i>
+                                    </button>
                                     <button class="btn btn-sm btn-outline-danger" onclick="deleteTarget({{ t.id }})">
                                         <i class="bi bi-trash"></i>
                                     </button>
@@ -121,129 +127,102 @@
 
 {% block scripts %}
 <script>
-    const checkBtn = document.getElementById('checkBtn');
-    const saveBtn = document.getElementById('saveBtn');
-    const checkSpinner = document.getElementById('checkSpinner');
-    const checkResult = document.getElementById('checkResult');
-    const targetUrlInput = document.getElementById('targetUrl');
+    const addMonitorForm = document.getElementById('addMonitorForm');
+    const searchBtn = document.getElementById('searchBtn');
+    const searchSpinner = document.getElementById('searchSpinner');
+    const searchKeyword = document.getElementById('searchKeyword');
+    const searchResults = document.getElementById('searchResults');
+    const searchResultList = document.getElementById('searchResultList');
     const platformSelect = document.getElementById('platformSelect');
-    const predefinedUrl = document.getElementById('predefinedUrl');
-    const customUrlWrapper = document.getElementById('customUrlWrapper');
     const targetNameInput = document.getElementById('targetName');
+    const targetUrlInput = document.getElementById('targetUrl');
     const targetIntervalInput = document.getElementById('targetInterval');
-    const finalUrlPreview = document.getElementById('finalUrlPreview');
 
-    const predefinedData = {{ predefined_paths|safe }};
-
-    platformSelect.addEventListener('change', updatePaths);
-    predefinedUrl.addEventListener('change', updateUIFromPredefined);
-    targetUrlInput.addEventListener('input', updateUrlPreview);
-
-    function updatePaths() {
-        const platform = platformSelect.value;
-        predefinedUrl.innerHTML = '<option value="">-- 请选择预设型号 --</option>';
-        if (platform && predefinedData[platform]) {
-            for (const [name, path] of Object.entries(predefinedData[platform])) {
-                const opt = document.createElement('option');
-                opt.value = path;
-                opt.textContent = name;
-                predefinedUrl.appendChild(opt);
-            }
-        }
-        predefinedUrl.innerHTML += '<option value="custom">手动输入...</option>';
-        updateUrlPreview();
-    }
-
-    function updateUIFromPredefined() {
-        if (predefinedUrl.value === 'custom') {
-            customUrlWrapper.classList.remove('d-none');
-        } else {
-            customUrlWrapper.classList.add('d-none');
-            if (predefinedUrl.value) {
-                if (!targetNameInput.value) {
-                    targetNameInput.value = predefinedUrl.options[predefinedUrl.selectedIndex].text;
-                }
-            }
-        }
-        updateUrlPreview();
-    }
-
-    function getFinalUrl() {
-        const platformOpt = platformSelect.options[platformSelect.selectedIndex];
-        const baseUrl = platformOpt ? platformOpt.dataset.base : '';
-        const path = (predefinedUrl.value === 'custom') ? targetUrlInput.value : predefinedUrl.value;
-        
-        if (!path) return '';
-        if (path.startsWith('http')) return path;
-        
-        // Combine base and path
-        const baseClean = baseUrl.replace(/\/$/, '');
-        const pathClean = path.startsWith('/') ? path : '/' + path;
-        return baseClean + pathClean;
-    }
-
-    function updateUrlPreview() {
-        const url = getFinalUrl();
-        finalUrlPreview.textContent = url ? '预览 URL: ' + url : '';
-        checkResult.classList.add('d-none');
-        saveBtn.classList.add('d-none');
-    }
-
-    checkBtn.addEventListener('click', async () => {
-        const url = getFinalUrl();
-        if (!url) return alert('请选择平台和型号或输入 URL');
-
-        checkBtn.disabled = true;
-        checkSpinner.classList.remove('d-none');
-        checkResult.classList.add('d-none');
-
-        try {
-            const resp = await fetch('/monitor/check', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url, platform: platformSelect.value })
-            });
-            const data = await resp.json();
-
-            checkResult.classList.remove('d-none');
-            if (data.found > 0) {
-                checkResult.className = 'mt-3 alert alert-success';
-                checkResult.innerHTML = `<i class="bi bi-check-circle"></i> 检测成功：在该路径下找到 ${data.found} 个货源对比结果。`;
-                saveBtn.classList.remove('d-none');
-            } else {
-                checkResult.className = 'mt-3 alert alert-warning';
-                checkResult.innerHTML = `<i class="bi bi-exclamation-triangle"></i> 该路径未检测到有效货源，请检查。`;
-                saveBtn.classList.add('d-none');
-            }
-        } catch (e) {
-            alert('检测出错，请检查网络或格式');
-        } finally {
-            checkBtn.disabled = false;
-            checkSpinner.classList.add('d-none');
+    // 支持在搜索框按回车触发搜索
+    searchKeyword.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            searchBtn.click();
         }
     });
 
-    document.getElementById('addMonitorForm').addEventListener('submit', async (e) => {
+    // 处理搜索逻辑
+    searchBtn.addEventListener('click', async () => {
+        const q = searchKeyword.value.trim();
+        const platform = platformSelect.value;
+        if (!q) return alert('请输入搜索关键词');
+
+        searchBtn.disabled = true;
+        searchSpinner.classList.remove('d-none');
+        searchResults.classList.add('d-none');
+        searchResultList.innerHTML = '';
+        targetUrlInput.value = ''; // 重置已选 URL
+
+        try {
+            const resp = await fetch(`/monitor/search?q=${encodeURIComponent(q)}&platform=${platform}`);
+            const data = await resp.json();
+            
+            if (data.results && data.results.length > 0) {
+                searchResults.classList.remove('d-none');
+                data.results.forEach((res, index) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'list-group-item list-group-item-action small';
+                    btn.innerHTML = `<strong>${res.title}</strong><br><span class="text-muted">${res.url}</span>`;
+                    
+                    const selectItem = () => {
+                        targetUrlInput.value = res.url;
+                        if (!targetNameInput.value || targetNameInput.value.includes('(')) {
+                            targetNameInput.value = `${q} (${platform === 'guazi' ? '瓜子' : '懂车帝'})`;
+                        }
+                        Array.from(searchResultList.children).forEach(c => c.classList.remove('active'));
+                        btn.classList.add('active');
+                    };
+
+                    btn.onclick = selectItem;
+                    searchResultList.appendChild(btn);
+
+                    // 如果只有一个结果，自动选中
+                    if (data.results.length === 1) {
+                        selectItem();
+                    }
+                });
+            } else {
+                alert('未找到相关车型，请尝试更简单的关键词或手动输入');
+                document.getElementById('urlInputWrapper').classList.remove('d-none');
+            }
+        } catch (e) {
+            alert('搜索失败: ' + e);
+        } finally {
+            searchBtn.disabled = false;
+            searchSpinner.classList.add('d-none');
+        }
+    });
+
+    // 提交表单
+    addMonitorForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const name = targetNameInput.value;
-        const url = getFinalUrl();
-        const interval = targetIntervalInput.value;
+        
+        const payload = {
+            name: targetNameInput.value,
+            url: targetUrlInput.value,
+            platform: platformSelect.value,
+            interval: targetIntervalInput.value
+        };
+
+        if (!payload.url) return alert('请先搜索或选择一个有效的车型路径');
 
         try {
             const resp = await fetch('/monitor/add', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    name, 
-                    url, 
-                    interval,
-                    platform: platformSelect.value
-                })
+                body: JSON.stringify(payload)
             });
             if (resp.ok) {
                 location.reload();
             } else {
-                alert('添加失败');
+                const err = await resp.json();
+                alert('增加失败: ' + err.detail);
             }
         } catch (e) {
             alert('服务器错误');
@@ -254,6 +233,29 @@
         if (!confirm('确定停止并删除这个监控吗？')) return;
         await fetch(`/monitor/${id}`, { method: 'DELETE' });
         location.reload();
+    }
+
+    async function runTarget(id, btn) {
+        const icon = btn.querySelector('i');
+        const originalClass = icon.className;
+        icon.className = 'spinner-border spinner-border-sm';
+        btn.disabled = true;
+        
+        try {
+            const resp = await fetch(`/monitor/${id}/run`, { method: 'POST' });
+            const data = await resp.json();
+            if (resp.ok) {
+                alert(`抓取成功！获取到 ${data.items_found} 条数据。`);
+                location.reload();
+            } else {
+                alert('抓取失败: ' + data.detail);
+            }
+        } catch (e) {
+            alert('请求失败');
+        } finally {
+            icon.className = originalClass;
+            btn.disabled = false;
+        }
     }
 </script>
 {% endblock %}

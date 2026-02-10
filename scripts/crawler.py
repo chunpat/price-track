@@ -21,6 +21,7 @@ def run_crawl_for_url(session, platform, url, adapter, max_pages):
     total = 0
     inserted = 0
     updated = 0
+    changed = 0
     print(f"--- Crawling URL: {url} ---")
     for item in adapter.crawl(url, max_pages=max_pages):
         listing = upsert_listing(
@@ -36,20 +37,28 @@ def run_crawl_for_url(session, platform, url, adapter, max_pages):
             published_at=item.get("published_at"),
             raw_json=item.get("raw_json"),
         )
-        if listing.first_seen_at == listing.last_seen_at:
+        is_new = (listing.first_seen_at == listing.last_seen_at)
+        if is_new:
             inserted += 1
         else:
             updated += 1
-        insert_snapshot_and_event(
+            
+        snapshot = insert_snapshot_and_event(
             session=session,
             listing=listing,
             price_cny=item.get("price_cny"),
             mileage_km=item.get("mileage_km"),
             attributes_json=item.get("attributes_json"),
         )
+        if snapshot:
+            changed += 1
+            status = "[NEW]" if is_new else "[PRICE CHANGE]"
+            price_display = f"{item.get('price_cny')//10000}万" if item.get('price_cny') else "价格未知"
+            print(f"  {status} {listing.title}: {price_display}")
+            
         total += 1
     session.commit()
-    print(f"Finished: {total} total, {inserted} new, {updated} updated")
+    print(f"Finished: {total} seen, {inserted} new items, {changed} content updates (price/mileage)")
     return total
 
 
